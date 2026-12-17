@@ -46,3 +46,27 @@ Illustrator 用パネルです。テキストのまま／オブジェクト化�
 新しいバージョンが出ると、パネル上部に「○○ が利用できます ［インストール］」が表示されます。
 ［インストール］で更新できます（✕で閉じても、更新がある限り次回起動時に再表示）。
 パネルメニュー（≡）→「最新バージョンを確認」で手動確認も可能です。
+
+---
+
+# Annalist（自動タイムトラッカー）
+
+Adobe CC 各アプリ（Premiere Pro / After Effects / Photoshop / Illustrator / InDesign / InCopy / Audition / Animate / Media Encoder）と
+Blender の作業時間を、プロジェクトファイル単位で自動計測します。
+
+## ダウンロード
+
+[Releases](../../releases) のうち、タグが **`annalist-v<version>`** のものを開きます。
+
+| ファイル | 用途 |
+|---|---|
+| `Annalist-<version>.zip` | **まずはこれ**。展開して `install-mac.command`（Mac）／`install-windows.bat`（Windows）を実行。Photoshop 版・Blender 版も同梱 |
+| `Annalist-Photoshop-<version>.ccx` | Photoshop 版（UXP・Apple Silicon ネイティブ対応）単体。ダブルクリックで Creative Cloud がインストール |
+| `annalist_blender-<version>.zip` | Blender 版単体（3.0 以降。4.2 以降は［機能拡張］→［ディスクからインストール］） |
+
+## アップデート
+
+- Adobe パネル・Photoshop 版：新しい版が出るとパネル上部に通知 →［インストール］
+- Blender（4.2 以降）：［プリファレンス］→［機能拡張］→［リポジトリ］→［＋］→［リモートリポジトリを追加］に
+  `https://raw.githubusercontent.com/testtbro/moji-bunkai-dist/main/annalist/blender/index.json` を登録すると、Blender の画面から更新できます
+

@@ -1,0 +1,176 @@
+# Publishes an Annalist update (CEP extension, Photoshop plugin, Blender add-on):
+#   1. checks the inputs and that the committed files have the expected SHA-256,
+#   2. creates a GitHub Release annalist-v<version> with the three files as assets
+#      (not marked "Latest", so Moji Bunkai stays the repository's latest release),
+#   3. signs annalist/latest.json (product "annalist") and
+#      annalist/photoshop/latest.json ("annalist-ps") via the licensing Worker's
+#      /admin/release, with each asset's URL + SHA-256,
+#   4. writes the Blender extension repository listing annalist/blender/index.json,
+#   5. commits them and removes the binaries from the tree.
+#
+# Same security model as publish-update.yml: the signing secret never leaves
+# the Worker; ADMIN_TOKEN lives in the "release" environment, so each run waits
+# for the owner's approval before it can use it.
+#
+# Prerequisite each release: the built files for <version> are committed at
+#   annalist/Annalist-<version>.zip
+#   annalist/Annalist-Photoshop-<version>.ccx
+#   annalist/annalist_blender-<version>.zip
+# (adobe-plugins: `npm run release -- --to <this repo>` copies them and prints
+# the SHA-256 values to pass as inputs).
+name: Publish Annalist update
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Annalist version to release (e.g. 1.3.0)"
+        required: true
+      sha256_cep:
+        description: "SHA-256 of Annalist-<version>.zip"
+        required: true
+      sha256_ps:
+        description: "SHA-256 of Annalist-Photoshop-<version>.ccx"
+        required: true
+      sha256_blender:
+        description: "SHA-256 of annalist_blender-<version>.zip"
+        required: true
+      notes:
+        description: "Release notes (shown on the Release page and in the panels)"
+        required: false
+        default: ""
+      mandatory:
+        description: "Mark as a mandatory update"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-annalist
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: release
+    env:
+      VERSION: ${{ inputs.version }}
+      NOTES: ${{ inputs.notes }}
+      IN_SHA_CEP: ${{ inputs.sha256_cep }}
+      IN_SHA_PS: ${{ inputs.sha256_ps }}
+      IN_SHA_BLENDER: ${{ inputs.sha256_blender }}
+      WORKER_URL: ${{ vars.WORKER_URL || 'https://plugin-licensing.lnidasan.workers.dev' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate inputs and the built files
+        run: |
+          set -euo pipefail
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version must look like 1.3.0"; exit 1
+          fi
+          check() {  # <file> <expected sha256> -> prints the normalized hash
+            local f="$1" want got
+            want="$(printf '%s' "$2" | tr 'A-F' 'a-f')"
+            if ! [[ "$want" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::the sha256 for $f must be 64 hex characters" >&2; return 1
+            fi
+            if [ ! -f "$f" ]; then
+              echo "::error::$f not found. Copy and commit the built files for this version first (npm run release -- --to <this repo>)." >&2; return 1
+            fi
+            got="$(sha256sum "$f" | cut -d' ' -f1)"
+            if [ "$got" != "$want" ]; then
+              echo "::error::$f has SHA-256 $got, expected $want. Refusing to publish." >&2; return 1
+            fi
+            printf '%s' "$want"
+          }
+          CEP="annalist/Annalist-${VERSION}.zip"
+          PS="annalist/Annalist-Photoshop-${VERSION}.ccx"
+          BL="annalist/annalist_blender-${VERSION}.zip"
+          SHA_CEP="$(check "$CEP" "$IN_SHA_CEP")"
+          SHA_PS="$(check "$PS" "$IN_SHA_PS")"
+          SHA_BL="$(check "$BL" "$IN_SHA_BLENDER")"
+          {
+            echo "CEP=$CEP"; echo "PS=$PS"; echo "BL=$BL"
+            echo "SHA_CEP=$SHA_CEP"; echo "SHA_PS=$SHA_PS"; echo "SHA_BL=$SHA_BL"
+            echo "TAG=annalist-v${VERSION}"
+          } >> "$GITHUB_ENV"
+
+      - name: Create / update the GitHub Release and upload the files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$CEP" "$PS" "$BL" --clobber
+          else
+            gh release create "$TAG" "$CEP" "$PS" "$BL" --title "Annalist $VERSION" \
+              --notes "${NOTES:-Annalist $VERSION}" --latest=false
+          fi
+          # the assets as served must be the files we checked
+          for pair in "$CEP=$SHA_CEP" "$PS=$SHA_PS" "$BL=$SHA_BL"; do
+            f="${pair%%=*}"; want="${pair##*=}"
+            served="$(gh release download "$TAG" -p "$(basename "$f")" -O - | sha256sum | cut -d' ' -f1)"
+            if [ "$served" != "$want" ]; then
+              echo "::error::uploaded $(basename "$f") has SHA-256 $served, expected $want"; exit 1
+            fi
+          done
+          echo "Release $TAG ready" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Sign latest.json files via the licensing Worker
+        env:
+          ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+          MANDATORY: ${{ inputs.mandatory }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ADMIN_TOKEN:-}" ]; then
+            echo "::error::ADMIN_TOKEN is not available. Add it to the release environment (see RELEASE.md)."
+            exit 1
+          fi
+          sign() {  # <product> <file> <sha256> <output>
+            local product="$1" file="$2" sha="$3" out="$4" url body resp
+            url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/$(basename "$file")"
+            echo "Announcing $product $VERSION -> $url"
+            body="$(jq -nc --arg p "$product" --arg v "$VERSION" --arg u "$url" --arg h "$sha" --arg n "$NOTES" \
+              --argjson m "${MANDATORY:-false}" '{product:$p, version:$v, url:$u, sha256:$h, notes:$n, mandatory:$m}')"
+            resp="$(curl -sS -X POST "${WORKER_URL%/}/admin/release" \
+              -H "authorization: Bearer ${ADMIN_TOKEN}" -H 'content-type: application/json' -d "$body")"
+            if ! printf '%s' "$resp" | jq -e '.ok == true' >/dev/null 2>&1; then
+              echo "::error::signing $product failed: $(printf '%s' "$resp" | jq -r '.error // "unknown"' 2>/dev/null || echo unknown)"
+              exit 1
+            fi
+            if ! printf '%s' "$resp" | jq -e --arg p "$product" --arg h "$sha" --arg u "$url" \
+                '.payload.product == $p and .payload.sha256 == $h and .payload.url == $u' >/dev/null; then
+              echo "::error::the signed manifest for $product does not carry this file's hash/url"
+              exit 1
+            fi
+            mkdir -p "$(dirname "$out")"
+            printf '%s' "$resp" | jq '{token: .manifest.token}' > "$out"
+            echo "Wrote $out"
+          }
+          sign annalist "$CEP" "$SHA_CEP" annalist/latest.json
+          sign annalist-ps "$PS" "$SHA_PS" annalist/photoshop/latest.json
+
+      - name: Write the Blender extension repository listing
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/annalist_blender_index.py "$BL" \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/$(basename "$BL")" \
+            annalist/blender/index.json
+
+      - name: Commit and drop the in-repo binaries
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git rm --quiet --ignore-unmatch "$CEP" "$PS" "$BL"
+          git add annalist/latest.json annalist/photoshop/latest.json annalist/blender/index.json
+          if git diff --cached --quiet; then
+            echo "nothing to commit."
+            exit 0
+          fi
+          git commit -m "Publish Annalist ${VERSION} (release assets)"
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push
