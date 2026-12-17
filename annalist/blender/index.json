@@ -1,0 +1,31 @@
+{
+  "version": "v1",
+  "blocklist": [],
+  "data": [
+    {
+      "schema_version": "1.0.0",
+      "id": "annalist_blender",
+      "name": "Annalist Time Tracker",
+      "tagline": "Automatic per-file time tracking, shared with Adobe apps",
+      "version": "1.3.0",
+      "type": "add-on",
+      "maintainer": "adobe-plugins",
+      "license": [
+        "SPDX:GPL-3.0-or-later"
+      ],
+      "blender_version_min": "4.2.0",
+      "website": "https://github.com/testtbro/adobe-plugins/tree/main/annalist",
+      "permissions": {
+        "files": "Read and write the shared Annalist time log in your user folder",
+        "network": "Send finished time records to the webhook you configure"
+      },
+      "tags": [
+        "System",
+        "User Interface"
+      ],
+      "archive_url": "https://github.com/testtbro/moji-bunkai-dist/releases/download/annalist-v1.3.0/annalist_blender-1.3.0.zip",
+      "archive_size": 26574,
+      "archive_hash": "sha256:0222aabd38ffcf983c5dd2974c8c41a193a994bdd584d120a3717911f0876427"
+    }
+  ]
+}
